@@ -163,6 +163,66 @@ The triage was refused SSH, the first Grafana query came late (the MCP server fa
 
 ---
 
+### CAST Analysis
+
+> CAST asks, for each controller, why its action made sense to it at the time. It sits beside the chains above and does not replace them. The process-model entries are the reviewer's inference from the timeline, logs and code unless a source is given.
+
+**Proximate events:** Plex's analysis held macro at 37-51% busy for two to three hours a night, and its cooling let the package reach 90-92C, within 6C of the 98C critical trip. **Hazard reached:** the host that runs the site's only monitoring operated near thermal shutdown while its own escalation was suppressed. The loss (monitoring down) did not occur.
+
+`monitoring` has no STPA analysis, so there are no ids to reuse and nothing is proposed back. A design review of `monitoring` would cover this control structure; this review does not start one.
+
+#### Plex Butler (automated, scheduled)
+
+- **Responsibilities:** Finish media maintenance inside 02:00-05:00 without harming other work on the host.
+- **Unsafe control actions:** *Provided in an unsafe context:* started CPU-heavy analysis every night with no regard for temperature. *Applied too long:* ran past 05:00 by up to 40 minutes, finishing the task in hand.
+- **Process model flaws:** It treats the night window as spare capacity. On a dedicated media server that is reasonable; on a shared host it is not, and nothing tells it which it is on.
+- **Feedback:** None on temperature or CPU budget. The only limit it has is the clock.
+- **Context:** No CPU quota on its unit. Its credits scanner also runs on new media at any hour.
+
+#### Nagios flap detection (automated)
+
+- **Responsibilities:** Keep notification noise down while still telling people what matters.
+- **Unsafe control actions:** *Not provided:* no notification for CRITICALs after flapping started, on all six nights, and none at all on 21 and 22 November.
+- **Process model flaws:** It models a frequently changing state as noise. Here the state changed because a real reading of 87-92C straddled a 90C line.
+- **Feedback:** It has the value (92C) but uses only the pattern of state changes. It does not weigh severity or which host it is.
+- **Context:** The check inherits flap detection from `generic-service`, a default and not a choice made for temperature.
+
+#### Unattended triage runner and session (automated)
+
+- **Responsibilities:** Open a record for a new unhandled HARD problem on a Tier 1 host, triage it, and wait for a person.
+- **Unsafe control actions:** *Not provided:* no temperature record on 19, 20 or 21 November. *Provided late:* the first record was 22 November 03:41, the fourth night.
+- **Process model flaws:** On 20 November the session open for a dqlite problem correctly judged the heat separate, and did what its instructions say: mention it in the channel for a person to decide. The assumption was that a person was reading at 02:51. Later it guessed a nightly backup; the guess was reasonable on iowait evidence alone.
+- **Feedback:** The runner polls check state, so flap suppression did not hide CRITICALs from it: on 22-24 November it relayed ones Nagios did not notify. It had no temperature metric in Grafana, no process list, and no SSH. Its `iotop` and `lsblk` requests expired unanswered (approvals last five minutes).
+- **Context:** One automatic session at a time. The 19 November miss is unexplained and may not fit this account.
+
+#### Responder (human)
+
+- **Responsibilities:** Decide whether alerts are incidents, approve actions, change Plex and macro.
+- **Unsafe control actions:** *Provided in an unsafe context:* a Plex upgrade on 18 November with no check of the following night. *Provided late:* the settings change came on 24 November, after six nights. Neither was visible as unsafe from what the responder could see.
+- **Process model flaws:** That macro's heat was a backup's side effect. Two backups do run on macro, and the heat cleared each morning, so the belief fitted what was visible.
+- **Feedback:** Months of alerts that cleared themselves, no repeat count, and, on 21 and 22 November, recovery messages with no CRITICAL before them. The figures that settled it (SAR, `dpkg.log`, Plex's log) were on the host but nothing surfaced them. Once shown them on 24 November at 18:30, the responder acted within ten minutes.
+- **Context:** Every event but the one at 14:06 on 24 November was between 02:45 and 05:30.
+
+#### Coordination
+
+- **Two notifiers, opposite views.** Nagios suppressed the CRITICALs that the runner was relaying. Each was working as configured; neither is documented as the escalation path for this case.
+- **Triage and responder each expected the other to act.** Triage raised the heat in the channel and stopped; the dismissal on 20 November carried it as a follow-up; the issue followed the next day with no urgency. No controller owned it in between.
+- **Plex and macro's other work share one CPU, disk and heatsink with no arbiter.** The disk has the same gap: `ionice` is ignored by its scheduler.
+- **Nagios monitors its own host.** The controller that should report the hazard is inside it.
+
+#### What the control structure needs
+
+| Need | Where |
+| ---- | ----- |
+| A limit on Plex that does not depend on Plex, and feedback after an upgrade | [homelabia#400](https://github.com/pgmac-net/homelabia/issues/400) |
+| CRITICAL temperature notified whatever the flap state | [nagios-config#75](https://github.com/pgmac-net/nagios-config/issues/75) |
+| A separate alert gets an owner and a record | [sre-catalog#123](https://github.com/pgmac-net/sre-catalog/issues/123) |
+| Process and temperature feedback | [ansible#419](https://github.com/pgmac-net/ansible/issues/419) |
+| Read-only diagnostics that do not wait on an approval at night | [sre-catalog#124](https://github.com/pgmac-net/sre-catalog/issues/124) |
+| Repeat CRITICALs counted and shown to a person | [sre-catalog#131](https://github.com/pgmac-net/sre-catalog/issues/131) |
+
+---
+
 ## Impact
 
 ### Services Affected
@@ -269,6 +329,9 @@ sensors | grep "Package id 0"
 9. **audit.py commit: handle a promoted incident whose triage state was cleared** (High)
     - Incident process: the audit log of this incident could not be committed (see Audit Log).
     - Issue: [pgmac-net/claude-plugins#75](https://github.com/pgmac-net/claude-plugins/issues/75)
+10. **Report checks that repeatedly go CRITICAL and self-clear** (Medium)
+    - CAST (responder feedback); chains 2 and 3.
+    - Issue: [pgmac-net/sre-catalog#131](https://github.com/pgmac-net/sre-catalog/issues/131)
 
 ---
 
@@ -321,6 +384,7 @@ The incident timeline was written as it happened. Checked against logs at review
 | 7   | Find why triage opened no record on 19-21 November | Medium | [pgmac-net/sre-catalog#123](https://github.com/pgmac-net/sre-catalog/issues/123) |
 | 8   | Catalogue macro's shared role; agent read path | Low | [pgmac-net/sre-catalog#124](https://github.com/pgmac-net/sre-catalog/issues/124) |
 | 9   | audit.py commit: handle a promoted incident whose triage state was cleared | High | [pgmac-net/claude-plugins#75](https://github.com/pgmac-net/claude-plugins/issues/75) |
+| 10  | Report checks that repeatedly go CRITICAL and self-clear | Medium | [pgmac-net/sre-catalog#131](https://github.com/pgmac-net/sre-catalog/issues/131) |
 
 ---
 
