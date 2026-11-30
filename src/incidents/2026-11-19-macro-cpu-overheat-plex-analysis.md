@@ -266,6 +266,9 @@ sensors | grep "Package id 0"
 8. **Catalogue macro's shared role; give the agent a local read path** (Low)
     - Chains 1 and 3; catalog findings below.
     - Issue: [pgmac-net/sre-catalog#124](https://github.com/pgmac-net/sre-catalog/issues/124)
+9. **audit.py commit: handle a promoted incident whose triage state was cleared** (High)
+    - Incident process: the audit log of this incident could not be committed (see Audit Log).
+    - Issue: [pgmac-net/claude-plugins#75](https://github.com/pgmac-net/claude-plugins/issues/75)
 
 ---
 
@@ -317,6 +320,7 @@ The incident timeline was written as it happened. Checked against logs at review
 | 6   | Per-process history and CPU temperature on macro | Medium | [pgmac-net/ansible#419](https://github.com/pgmac-net/ansible/issues/419) |
 | 7   | Find why triage opened no record on 19-21 November | Medium | [pgmac-net/sre-catalog#123](https://github.com/pgmac-net/sre-catalog/issues/123) |
 | 8   | Catalogue macro's shared role; agent read path | Low | [pgmac-net/sre-catalog#124](https://github.com/pgmac-net/sre-catalog/issues/124) |
+| 9   | audit.py commit: handle a promoted incident whose triage state was cleared | High | [pgmac-net/claude-plugins#75](https://github.com/pgmac-net/claude-plugins/issues/75) |
 
 ---
 
@@ -368,12 +372,13 @@ All are in action item 8, except the monitoring check, which is in items 1 and 6
 
 ### Audit Log
 
-`audit.py verify --incident incidents-110 --check-anchors`, run at the start of this review (the log itself is kept in the private audit location and is not reproduced here):
+`audit.py verify --incident incidents-110 --check-anchors`, run at the start of this review (the log itself is not reproduced here):
 
 - **Records:** 232; hash chain intact; 56 timeline anchors checked, none mismatched; 1 self-reported record; 0 capture errors; no state-directory access; no leftover secrets. 5 approvals, 3 denials. No Tier 2 actions run.
 - **Attempts that never completed:** 8. Two needed an approval that expired: `iotop` and `lsblk`. `nagios-graph.sh` failed on SSH. A `Read` of a graph, a `kube_read.py` pod list and a `grep` over a tool result did not finish. `incident.py set --phase Monitoring` did not finish, and the phase is not one the harness defines. A `Write` of a draft PIR was refused, because chat approvals cap a file write at 1,500 characters. None of them changed a system.
 - **Mutating commands with no approval for that exact command:** 2 flagged, both harmless. One is a read-only `grep` whose pattern contained "ansible"; the other is the harness's own `timeline.py add`, whose long text defeats the parser. Every change to macro in this incident (Plex settings, the Plex upgrade, the cron line) was made by the responder by hand.
-- **This review was not captured by the hook.** The terminal session that wrote it attached, but no records were added (cause not established; the installed plugin, 0.21.1, is older than the site requires, and the scripts used here came from a 0.28.0 checkout). Its mutating commands (issue creation, branch and push) are recorded as self-reported. An early, read-only directory listing of the harness state directory, with its output discarded, was also made by this session in error, before attaching.
+- **This review was not captured by the hook.** The terminal session that wrote it attached, but no records were added (cause not established; the installed plugin, 0.21.1, is older than the site requires, and the scripts used here came from a 0.28.0 checkout). Its mutating commands (issue creation, branch and push) were then self-reported, taking the log to 238 records (7 self-reported); `verify` then flags one more unapproved mutation, the review's own `git push`. An early, read-only directory listing of the harness state directory, with its output discarded, was also made by this session in error, before attaching.
+- **The log is not yet committed.** `audit.py commit` failed because the triage it was promoted from (catalog-86) had already been committed, merged and cleared from local state ([pgmac-net/claude-plugins#75](https://github.com/pgmac-net/claude-plugins/issues/75)). The log is intact on the host; commit it after the fix.
 - Mutation detection recognises common mutating commands, not every possible one.
 
 ---
