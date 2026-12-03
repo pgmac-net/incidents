@@ -31,6 +31,11 @@ Operational runbooks for diagnosing and recovering from known failure patterns o
 | [k8s Upgrade Post-Upgrade Validation](k8s-upgrade-validation.md) | microk8s | Post-rolling-upgrade checks for stale EndpointSlice IPs and stale Calico IPAM blocks that silently cause service disruptions |
 | [Rolling Kernel Reboot of pvek8s](k8s-rolling-reboot.md) | microk8s | Nagios `reboot-required` on all nodes — leader-aware node order, ArgoCD deny window, gates between nodes (dqlite quiet, Jiva 3/3 RW, no stuck Pending), post-reboot sandbox loop fix; links the Jiva stop-first procedure |
 | [macro CPU Over-Temperature](macro-cpu-overtemperature.md) | monitoring (macro) | Nagios `Check system temperature` WARNING/CRITICAL, usually overnight and flapping (notifications suppressed) — confirm the load with SAR, turn off Plex analysis tasks; `nice`/`ionice` do not help |
+| [Security Scanning: Probe Failure](security-scanning-probe-failure.md) | security-scanning | Start here when several security SLOs burn or the probe says `input unreadable` — service down, series not shipped, rejected credential, or an unreadable dependency; includes re-seeding detection state |
+| [Security Scanning: Feeds Stale](security-scanning-feeds-stale.md) | security-scanning/dependency-track | No new NVD or GHSA entries arriving — mirror failing, outbound access, or upstream stopped |
+| [Security Scanning: SBOM Coverage Stale](security-scanning-coverage-stale.md) | security-scanning/sbom | Three modes by project type: server SBOMs (AWX), cluster image SBOMs (CronJob), Docker host container SBOMs |
+| [Security Scanning: New Finding Has No Issue](security-scanning-detection-overdue.md) | security-scanning/n8n | Four modes read from the n8n queue: notification lost, queue not draining, finding refused, deliberately not filed |
+| [Security Scanning: Finding Issues Not Triaged](security-scanning-triage-overdue.md) | security-scanning/sre-harness | Gateway down or source disabled, daily session limit used, or triage gave up |
 
 ## Scripts
 
