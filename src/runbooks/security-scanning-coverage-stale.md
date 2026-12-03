@@ -92,15 +92,19 @@ The job completes and the listed projects have a new BOM.
 
 ### When it occurs
 
-Containers on a Docker host are covered by `container-sbom.yml` in the ansible repo, run separately from the server play. If nothing schedules it, these BOMs age until they fail. See [pgmac-net/homelabia#435](https://github.com/pgmac-net/homelabia/issues/435).
+Containers on a Docker host are covered by `container-sbom.yml` in the ansible repo. The nightly server SBOM run imports it, so a stale container project means that run's container play failed or did not run (see [pgmac-net/homelabia#435](https://github.com/pgmac-net/homelabia/issues/435)).
 
 ### Detection
 
 The failing projects are tagged `host:<hostname>` in Dependency-Track.
 
+In AWX, open the latest run of the server SBOM job and check that the container play ran and did not fail. If it was skipped, check that the inventory includes the `docker_hosts` group and that the project synced from `master`.
+
 ### Recovery
 
 ```bash
+ansible-playbook -i inventory/hosts.ini server-sbom.yml   # runs the container play too
+# Or only the containers:
 ansible-playbook -i inventory/hosts.ini container-sbom.yml
 ```
 
