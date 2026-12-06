@@ -17,6 +17,7 @@ tags:
 **PIR:** [pvek8s Post-Power-Outage Recovery — kubelet Volume Manager Stall and KCM Stale terminatingReplicas](../incidents/2026-05-28-pvek8s-post-outage-kubelet-informer-kcm-stall.md)
 **Linear:** [PGM-223](https://linear.app/pgmac-net-au/issue/PGM-223)
 **Revised 2026-09-19:** stop-first procedure, controller-move mechanics and reboot flags added from [pgmac-net/homelabia#185](https://github.com/pgmac-net/homelabia/issues/185) (k8s01, which hosted all 11 controllers)
+**Revised 2026-12-06:** `k8s-reboot.yml` now runs stop-first itself, as its default ([pgmac-net/ansible#431](https://github.com/pgmac-net/ansible/issues/431)). The manual procedure below stays the reference for when the automation is unavailable or stops part-way.
 
 ---
 
@@ -37,8 +38,8 @@ See [jiva-ctrl-eviction-iscsi-ro-filesystem.md](jiva-ctrl-eviction-iscsi-ro-file
 | The node hosts… | Do this |
 | --- | --- |
 | **No** jiva-ctrl pods | Nothing to move. Go straight to [rebooting the node](#rebooting-the-node). |
-| A **few** controllers, and a short outage per app is acceptable | [Stop-first](#preferred-procedure-stop-first-one-volume-at-a-time) for each, then reboot. |
-| **Many** controllers (k8s01 held all 11) | Stop-first, one volume at a time, **budget ~4 minutes per volume** (up to ~35 for a slow one), then reboot with the shuffle skipped. Do not use the automated shuffle. |
+| Any number of controllers, and a short outage per app is acceptable | Run [`k8s-reboot.yml`](#automated-option-ansible) with its defaults: it runs stop-first for every volume, then reboots. **Budget ~4 minutes per volume** (up to ~35 for a slow one). |
+| Automation unavailable, or a run stopped part-way | [Stop-first by hand](#preferred-procedure-stop-first-one-volume-at-a-time), one volume at a time, then reboot with `-e k8s_reboot_jiva_mode=skip`. Do not use the shuffle. |
 | Any volume already **read-only** | [jiva-ctrl-eviction-iscsi-ro-filesystem.md](jiva-ctrl-eviction-iscsi-ro-filesystem.md). Too late to pre-move. |
 
 ---
@@ -179,15 +180,16 @@ Stopping the consumer before the controller moves means **nothing is attached wh
 
 ## Rebooting the Node
 
-Use `k8s-reboot.yml` — see [Automated Option](#automated-option-ansible) for the flags. For a node that has been emptied as above:
+Use `k8s-reboot.yml` — see [Automated Option](#automated-option-ansible) for the flags. For a node that has been emptied by hand as above:
 
 ```bash
 cd ansible
 ansible-playbook -i inventory/hosts.ini k8s-reboot.yml --limit <node> \
-  -e k8s_reboot_via_pve=true \
-  -e k8s_reboot_skip_jiva_shuffle=true \
+  -e k8s_reboot_jiva_mode=skip \
   -e k8s_reboot_allow_parked_jiva_replicas=true
 ```
+
+Add `-e k8s_reboot_via_pve=true` when the VM has pending hardware changes.
 
 ## After the Node Returns
 
@@ -440,30 +442,54 @@ kubectl --context pvek8s exec -n openebs "$NEW_JIVA_POD" -c jiva-csi-plugin -- \
 
 ## Automated Option — Ansible
 
-The manual procedure above remains the canonical reference and should be
-used when the automation is unavailable or when a volume is already
-degraded. `k8s-reboot.yml` automates the **reboot**; for a node that hosts
-controllers, empty it with [stop-first](#preferred-procedure-stop-first-one-volume-at-a-time)
-first. The playbook's own controller shuffle is the part to be careful with.
+`k8s-reboot.yml` automates both stop-first and the reboot
+([pgmac-net/ansible#431](https://github.com/pgmac-net/ansible/issues/431);
+detail in the ansible repo at `docs/k8s-reboot-stop-first-431.md`). The manual
+procedure above remains the reference when the automation is unavailable, a
+run stops part-way, or a volume is already degraded.
 
-### Option A — reboot flow (after the node has been emptied)
+### Option A — stop-first and reboot (default)
 
 ```bash
 cd ansible
-ansible-playbook -i inventory/hosts.ini k8s-reboot.yml --limit <node> \
-  -e k8s_reboot_via_pve=true \
-  -e k8s_reboot_skip_jiva_shuffle=true \
-  -e k8s_reboot_allow_parked_jiva_replicas=true
+ansible-playbook -i inventory/hosts.ini k8s-reboot.yml --limit <node>
 ```
+
+What it does, in order:
+
+1. **Pre-flight.** Refuses to reboot the live dqlite leader while a peer still
+   has `/var/run/reboot-required`. Restores any app an earlier failed run left
+   at 0, onto a healthy volume only.
+2. **Stop-first.** Backs up the JivaVolume CRs. Adds its own ArgoCD deny
+   SyncWindow (`k8s-reboot ansible#431 <node>`) on AppProject `default`, then
+   cordons. Then, per volume: stop the consumer; check no node mounts it, holds
+   an iSCSI session or carries its `nodeID` label; park the node's replica;
+   delete the controller; wait until the new controller reports every
+   remaining replica RW 4× in a row; restart the consumer; write-test it.
+   Order: volumes with no consumer, then the rest, then `netconnectors`, then
+   `minecraft` (which waits up to 15 min for zero players).
+3. **Reboot**, then the kubelet canary, as before.
+4. **Settle gate.** A 15 min floor, then polling for up to 20 min: every
+   controller all-RW, no unready pods, dqlite lock errors ≤ 5 per node in
+   10 min, no `failed to reserve`. The window is removed once it passes.
+
+If stop-first fails part-way, the app being moved stays at 0 and the window
+stays, so ArgoCD cannot restart it onto a volume that is not ready. Check the
+volume with the manual steps above, then rerun: the playbook restores the app
+from its `pgmac.net/k8s-reboot-replicas` annotation.
 
 | Flag | Effect | Use when |
 | --- | --- | --- |
+| `k8s_reboot_jiva_mode=stop-first\|shuffle\|skip` | `stop-first` (default) as above; `shuffle` moves controllers under running consumers; `skip` leaves them on the node. | `skip` for a node already emptied by hand. Avoid `shuffle`. |
+| `k8s_reboot_allow_leader=true` | Lets the dqlite leader reboot while a peer still needs one. | Deliberately rebooting the leader out of order. |
+| `k8s_reboot_ignore_players=true` | Stops Minecraft servers even with players online. | Players have been warned. |
+| `k8s_reboot_settle_floor` / `_timeout` | Settle gate floor (900 s) and polling time (1200 s). | Rarely. |
 | `k8s_reboot_via_pve=true` | Power-cycles the VM with `qm reboot` from Proxmox instead of rebooting inside the guest. Asserts the boot id changed and `qm pending` is empty afterwards. | The VM has **pending hardware changes** (disk `discard`, size, `agent` options). An in-guest reboot keeps the same QEMU process, so they are never applied. |
-| `k8s_reboot_skip_jiva_shuffle=true` | Does not move controllers off the node first. Volumes take one interruption when the node goes down instead of one per controller. | The node was already emptied by hand, or you accept one interruption. **Recommended on a three-node cluster**: the shuffle mostly relocates the pile. |
-| `k8s_reboot_allow_parked_jiva_replicas=true` | Excludes `jiva-rep` pods from the stuck-Pending pre-flight. | You parked replicas by deleting them on the cordoned node (stop-first step 3). Without it the pre-flight aborts on them. |
+| `k8s_reboot_skip_jiva_shuffle=true` | Old spelling of `k8s_reboot_jiva_mode=skip`. | Existing scripts. |
+| `k8s_reboot_allow_parked_jiva_replicas=true` | Excludes `jiva-rep` pods from the stuck-Pending pre-flight. Automatic under stop-first. | You parked replicas by hand and reboot with `mode=skip`. |
 | `k8s_reboot_jiva_quorum_retries` / `_delay` | The quorum gate retries (default 10 × 15 s) rather than failing on the first look. | Volumes are still settling after a shuffle. |
 
-If you leave the shuffle **on** (the default), `k8s-reboot.yml` announces the migration and moves controllers off one at a time, waiting for each JivaVolume to be `Ready`, then re-validates quorum before it cordons, drains and reboots. Read [What Moving a Controller Actually Does](#what-moving-a-controller-actually-does) before relying on that: the `Ready` it waits for comes from the lagging CR, not the controller, and on 2026-09-16 the sequence cascaded into three read-only PVCs and aborted before the reboot ever happened.
+With `k8s_reboot_jiva_mode=shuffle`, `k8s-reboot.yml` announces the migration and moves controllers off one at a time, waiting for each JivaVolume to be `Ready`, then re-validates quorum before it cordons, drains and reboots. Read [What Moving a Controller Actually Does](#what-moving-a-controller-actually-does) before relying on that: the `Ready` it waits for comes from the lagging CR, not the controller, and on 2026-09-16 the sequence cascaded into three read-only PVCs and aborted before the reboot ever happened.
 
 ### Option B — shuffle only (no reboot)
 
