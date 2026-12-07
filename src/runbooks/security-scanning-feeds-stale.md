@@ -22,13 +22,16 @@ The `security-scanning-feeds` SLO burns: `probe_success{target="security-feed-nv
 ```bash
 ssh macro 'journalctl --user -u sre-security-probe --since "-1h" --no-pager | grep feed'
 # → feed-nvd failed: nvd: newest published ...h ago (max ...h)
+# → feed-ghsa failed: ghsa: DT is ...h behind upstream (newest in DT ..., upstream ...; max ...h)
 ```
 
 ---
 
 ## Root Cause
 
-The probe asks for the newest vulnerability Dependency-Track holds from each source. A read-only key cannot see mirror times, so arrival of new entries is the proxy. It fails when Dependency-Track's mirror of that source stopped working (the mirror task failing, no outbound network access, an expired source credential), or when the upstream source itself stopped publishing.
+A read-only key cannot see mirror times, so the probe uses proxies. **NVD:** the age of the newest NVD vulnerability Dependency-Track holds (NVD publishes every day). **GHSA:** how far Dependency-Track's newest GitHub advisory is behind the newest reviewed advisory GitHub lists. GitHub publishes advisories on weekdays, so a quiet weekend at GitHub is not a failure: the check compares with GitHub, not with the clock.
+
+It fails when Dependency-Track's mirror of that source stopped working (the mirror task failing, no outbound network access, an expired source credential), or, for NVD, when NVD itself stopped publishing. A `ghsa` failure that says `input unreadable` or `GitHub unreadable` means the probe could not read GitHub, not that the mirror is behind: see the [probe runbook](security-scanning-probe-failure.md).
 
 ---
 
