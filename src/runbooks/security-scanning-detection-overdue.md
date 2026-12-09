@@ -52,7 +52,9 @@ Occasional `request timed out` retries during bursts of analysis are normal and 
 
 1. Check the notification rule in Dependency-Track (**Administration → Notifications**) is enabled and points at the n8n webhook.
 2. Check the n8n workflow is active and its webhook credential matches the header the rule sends.
-3. The missed finding is still picked up by the daily `sbom-scanner summaries` run, in the project's summary issue. For an individual issue, create it by hand with the finding's `<!-- dt:<project>:<vulnId> -->` marker as the body's **last** line and the `security` label, using the account the CVE checker files issues as (the probe ignores other authors).
+3. The missed finding is still picked up by the daily `sbom-scanner summaries` run, in the project's summary issue. To file it by hand, use the account the CVE checker files issues as (the probe ignores other authors). Individual issues are one per package version ([homelabia#575](https://github.com/pgmac-net/homelabia/issues/575)):
+    - **The package version already has an issue** (an open or closed issue whose last line is `<!-- dt-pkg:<project>:<component>@<version> -->`): add the advisory's fingerprint `dt:<project>:<vulnId>` to its `<!-- dt-advisories: ... -->` line, directly above that last line, and add a row to its advisory table. Reopen it if it is closed. Then comment on it with `<!-- dt-advisory-added -->` as the comment's last line, so the triage probe gives it a fresh triage window.
+    - **Otherwise**: create an issue with the `security` label whose body ends with `<!-- dt-advisories: dt:<project>:<vulnId> -->` and then `<!-- dt-pkg:<project>:<component>@<version> -->` as the **last** line. Use the parts from the finding's `dt_queue` payload (`packageKey`, `fingerprint`); its `body` is the rendered issue.
 
 ---
 

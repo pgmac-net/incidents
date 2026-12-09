@@ -74,7 +74,9 @@ Waiting is usually right: the next day's sessions pick the backlog up. For anyth
 ### Recovery
 
 1. Find out why first (the journal around the session; the issue body itself).
-2. Triage it by hand. Its comment's **last** line must be `<!-- sre-triage:<fingerprint> -->`, with the fingerprint from the issue body, posted by the account the harness uses.
+2. Triage it by hand, posting as the account the harness uses. The comment's **last** line depends on the issue's own last line:
+    - A package issue (`<!-- dt-pkg:<key> -->`, [homelabia#575](https://github.com/pgmac-net/homelabia/issues/575)): `<!-- sre-triage:dt-pkg:<key>:<hash> -->`. The hash is the first 12 hex characters of the SHA-1 of the issue's `dt-advisories` fingerprints, sorted and joined by single spaces: `printf '%s' "dt:p:CVE-1 dt:p:CVE-2" | sha1sum | cut -c1-12`. A new advisory changes the hash, so the issue needs triage again.
+    - An older per-advisory issue (`<!-- dt:<project>:<vulnId> -->`): `<!-- sre-triage:<fingerprint> -->`.
 3. To let the gateway retry instead: stop it, remove the issue's entries from `attempts` and `gave_up` in `~/.local/state/sre-harness/gateway/security.json`, and start it again. Keep a copy of the file.
 
 An issue that has been resolved but is still open should be closed, or carry `status:in-review`; both take it out of scope.
