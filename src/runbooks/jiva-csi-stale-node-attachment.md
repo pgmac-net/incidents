@@ -374,6 +374,8 @@ sudo umount /var/snap/microk8s/common/var/lib/kubelet/pods/<uid>/volumes/kuberne
 
 Plain `umount`. **Never `-f`, never `-l`** — a lazy unmount hides the reference from kubelet without releasing it, which leaves the wedge in place and removes the evidence.
 
+**Do not unmount `globalmount` as well.** Unmount only the orphan pod-dir bind mount and let kubelet remove `globalmount` on its next `UnmountDevice` retry. If `NodeUnstageVolume` finds `globalmount` already detached, it returns early at its `refCount == 0` check — before disconnecting iSCSI or clearing `JivaVolume` `nodeID` and `mountInfo` — leaving the waiting node unable to stage until those are cleaned up by hand.
+
 Then wait. Kubelet's next `UnmountDevice` retry is within 2m2s and cascades everything else on its own: `globalmount` cleared, `NodeUnstageVolume` runs, iSCSI session logged out, `JivaVolume` `mountInfo` rewritten, and the waiting pod stages on its new node. Measured on 2026-09-12: old pod gone and replacement `1/1 Running` about 3 minutes later. Measured again in a controlled repro: the CR cleared itself 30–60s after the pod object went, and the replacement recovered with no CR patch at all.
 
 **Do not**, in this mode:
