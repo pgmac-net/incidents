@@ -78,9 +78,10 @@ jobs:
 
   deploy:
     needs: build
-    # self-hosted: scp's the built site to macro.int.pgmac.net, which is only
-    # reachable from the homelab network. See pgmac-net/homelabia#176.
-    runs-on: self-hosted
+    # Self-hosted: copies the built site to macro.int.pgmac.net, which is only reachable from the
+    # homelab network (pgmac-net/homelabia#176). This is a public repository, so it runs on the
+    # isolated public-repo runners (pgmac-net/homelabia#629).
+    runs-on: public-self-hosted
 
     steps:
       - name: Download site artifact
@@ -113,15 +114,24 @@ jobs:
 
           echo "✅ Site extracted and ready for deployment"
 
-      - name: Setup the SSH Key
-        uses: webfactory/ssh-agent@v0.10.0
-        with:
-          ssh-private-key: ${{ secrets.PGMAC_SSH }}
-
+      # incidents-deploy is SFTP-only, chrooted to macro's web root, so the site directory is
+      # /incidents there (ansible incidents-deploy.yml). The key can write that and nothing else.
+      # macro's host key is pinned: the old step accepted any host.
       - name: Deploy to macro.int.pgmac.net
+        env:
+          DEPLOY_KEY: ${{ secrets.INCIDENTS_DEPLOY_KEY }}
+          MACRO_HOST_KEY: macro.int.pgmac.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFFdgMOzBeZ0IDT/8UUpXur/AvAp8t3U86wNM7FQaXPo
         run: |
           echo "📦 Deploying to macro.int.pgmac.net..."
-          scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -r site/* paul@macro.int.pgmac.net:/var/www/html/incidents/
+          umask 077
+          ssh_dir="$RUNNER_TEMP/deploy-ssh"
+          mkdir -p "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$MACRO_HOST_KEY" > "$ssh_dir/known_hosts"
+          scp -s -r -o BatchMode=yes -o IdentitiesOnly=yes -i "$ssh_dir/key" \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            site/* incidents-deploy@macro.int.pgmac.net:/incidents/
           echo "✅ Deployment complete!"
 
       - name: Deployment summary
